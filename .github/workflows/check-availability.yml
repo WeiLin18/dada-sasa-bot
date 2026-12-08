@@ -59,8 +59,9 @@ jobs:
           echo "MINATO_ID=${{ secrets.MINATO_ID }}" >> .env
           echo "MINATO_PASSWORD=${{ secrets.MINATO_PASSWORD }}" >> .env
 
+      # 墨田拆到 check-sumida.yml 自己跑，這裡排除掉，免得重複掃。
       - name: Run availability check
-        run: pnpm test
+        run: pnpm exec playwright test --grep-invert check.sumida
 
       # 不上傳 artifacts。
       #
