@@ -113,6 +113,9 @@ const isWantedFacility = (mansion: string, facility: string): boolean => {
 };
 
 test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) => {
+  // 2026-12-08 起登入頁掛上 reCAPTCHA，自動登入做不到，整支先停。
+  // 網站拿掉驗證後把這行刪掉即可，下面的 reCAPTCHA 偵測會接手把關。
+  test.skip(true, "港區登入頁有 reCAPTCHA，無法自動登入，整支先停用");
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
 
   page = await browser.newPage();
