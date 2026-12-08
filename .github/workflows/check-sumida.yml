@@ -1,0 +1,71 @@
+name: Sumida Availability Checker
+
+# 墨田獨立出來跑，不和其他區排在同一個 job 裡。
+# 主 workflow（check-availability.yml）每次都要等港區那支跑到 timeout，
+# 墨田本身只要 2 分鐘，拆開後可以用自己的頻率掃。
+#
+# 注意：GitHub 的 schedule 在尖峰時段會被丟掉，實際頻率可能低於 cron 寫的。
+# 要保證頻率的話，用外部排程打 workflow_dispatch。
+
+on:
+  schedule: # 每 15 分鐘，跳過 JST 01:00-05:59（UTC 16:00-20:59）
+    - cron: "*/15 21-23 * * *" # 21:00-23:59 UTC (06:00-08:59 JST)
+    - cron: "*/15 0-15 * * *" # 00:00-15:59 UTC (09:00-00:59 JST)
+  workflow_dispatch:
+
+concurrency:
+  group: check-sumida
+  cancel-in-progress: false
+
+jobs:
+  check-sumida:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+          run_install: false
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: |
+          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Create .env file
+        run: |
+          echo "BOT_POTTER_LINE_CHANNEL_ACCESS_TOKEN=${{ secrets.BOT_POTTER_LINE_CHANNEL_ACCESS_TOKEN }}" > .env
+          echo "BOT_POTTER_LINE_GROUP_ID=${{ secrets.BOT_POTTER_LINE_GROUP_ID }}" >> .env
+          echo "BOT_POKOBI_LINE_CHANNEL_ACCESS_TOKEN=${{ secrets.BOT_POKOBI_LINE_CHANNEL_ACCESS_TOKEN }}" >> .env
+          echo "BOT_POKOBI_LINE_GROUP_ID=${{ secrets.BOT_POKOBI_LINE_GROUP_ID }}" >> .env
+          echo "PASSWORD=${{ secrets.PASSWORD }}" >> .env
+          echo "USER_ID=${{ secrets.USER_ID }}" >> .env
+
+      - name: Run Sumida availability check
+        run: pnpm exec playwright test src/check.sumida.spec.ts
+
+      # 不上傳 artifacts，理由同 check-availability.yml。
