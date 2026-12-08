@@ -50,6 +50,8 @@ const WEEKEND_MAX_MONTHS = 6;
 
 // 在測試最開始增加錯誤收集功能
 test("查詢台東設施的晚上時段可用性", async ({ browser }) => {
+  // 台東暫時不掃。要重新打開的話把這行拿掉即可，其餘邏輯都保留。
+  test.skip(true, "台東目前不需要掃描，整支先停用");
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
 
   // 確保截圖目錄存在
