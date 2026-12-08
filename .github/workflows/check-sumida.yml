@@ -7,11 +7,25 @@ name: Sumida Availability Checker
 # 注意：GitHub 的 schedule 在尖峰時段會被丟掉，實際頻率可能低於 cron 寫的。
 # 要保證頻率的話，用外部排程打 workflow_dispatch。
 
+# 頻率的做法：
+#   - Claude 雲端排程每小時打一次 workflow_dispatch（最短只能 1 小時）
+#   - 收到 dispatch 後，同一個 job 內每 interval_minutes 掃一次、共 rounds 次
+#   → 兩者合起來就是穩定每 15 分鐘，不靠 GitHub 的 cron。
+#   GitHub cron 只留每小時一次當備援，而且只掃一輪，不然會排隊疊在循環後面。
 on:
-  schedule: # 每 15 分鐘，跳過 JST 01:00-05:59（UTC 16:00-20:59）
-    - cron: "*/15 21-23 * * *" # 21:00-23:59 UTC (06:00-08:59 JST)
-    - cron: "*/15 0-15 * * *" # 00:00-15:59 UTC (09:00-00:59 JST)
+  schedule: # 備援：每小時 :30，跳過 JST 01:00-05:59（UTC 16:00-20:59）
+    - cron: "30 21-23 * * *" # 21:30-23:30 UTC (06:30-08:30 JST)
+    - cron: "30 0-15 * * *" # 00:30-15:30 UTC (09:30-00:30 JST)
   workflow_dispatch:
+    inputs:
+      rounds:
+        description: "同一個 job 內掃幾輪"
+        default: "4"
+        required: false
+      interval_minutes:
+        description: "每輪間隔（分鐘）"
+        default: "15"
+        required: false
 
 concurrency:
   group: check-sumida
@@ -20,7 +34,7 @@ concurrency:
 jobs:
   check-sumida:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 70
 
     steps:
       - name: Checkout code
@@ -65,7 +79,32 @@ jobs:
           echo "PASSWORD=${{ secrets.PASSWORD }}" >> .env
           echo "USER_ID=${{ secrets.USER_ID }}" >> .env
 
+      # schedule 觸發只掃一輪（它只是備援）；dispatch 依 inputs 循環。
+      # 每輪的開始時間對齊 job 開始 + i × interval，掃描本身花的時間不會讓間隔漂移。
       - name: Run Sumida availability check
-        run: pnpm exec playwright test src/check.sumida.spec.ts
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ROUNDS=1; INTERVAL=0
+          else
+            ROUNDS="${{ github.event.inputs.rounds || '4' }}"
+            INTERVAL="${{ github.event.inputs.interval_minutes || '15' }}"
+          fi
+          START=$(date +%s)
+          STATUS=0
+          for ((i = 1; i <= ROUNDS; i++)); do
+            echo "::group::第 $i/$ROUNDS 輪 $(date -u +%H:%M:%S) UTC"
+            pnpm exec playwright test src/check.sumida.spec.ts || STATUS=1
+            echo "::endgroup::"
+            if [ "$i" -lt "$ROUNDS" ]; then
+              NEXT=$((START + i * INTERVAL * 60))
+              WAIT=$((NEXT - $(date +%s)))
+              if [ "$WAIT" -gt 0 ]; then
+                echo "等 $WAIT 秒到下一輪"
+                sleep "$WAIT"
+              fi
+            fi
+          done
+          exit $STATUS
 
       # 不上傳 artifacts，理由同 check-availability.yml。
