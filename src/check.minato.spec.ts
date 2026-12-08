@@ -113,6 +113,9 @@ const isWantedFacility = (mansion: string, facility: string): boolean => {
 };
 
 test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) => {
+  // 2026-12-08 起登入頁掛上 reCAPTCHA，自動登入做不到，整支先停。
+  // 網站拿掉驗證後把這行刪掉即可，下面的 reCAPTCHA 偵測會接手把關。
+  test.skip(true, "港區登入頁有 reCAPTCHA，無法自動登入，整支先停用");
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
 
   page = await browser.newPage();
@@ -131,6 +134,19 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
     await page.locator("#btn-login").click();
     await page.waitForLoadState("domcontentloaded");
 
+    // 2026-12-08 起登入頁掛上 Google reCAPTCHA（「チェックを入れてから『ログイン』
+    // ボタンをクリックしてください」那個勾選框）。那是機器人驗證，不能也不該用程式繞過，
+    // 所以偵測到就直接中止，不要再送帳密、也不要等到 test timeout。
+    const hasRecaptcha =
+      (await page.locator('script[src*="recaptcha"]').count()) > 0 ||
+      (await page.locator(".g-recaptcha, iframe[src*=\"recaptcha\"]").count()) > 0;
+    if (hasRecaptcha) {
+      throw new Error(
+        `港區登入頁有 reCAPTCHA，無法自動登入（URL: ${page.url()}）。` +
+          "這不是帳密問題，程式無法處理；要掃港區得改用人工登入後的 session 或先停掉這支。"
+      );
+    }
+
     await page.locator("#userId").fill(config.minatoId);
     await page.locator("#password").fill(config.minatoPassword);
     await page.locator("#btn-go").click();
@@ -148,10 +164,11 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
       .catch(() => false);
 
     if (logoutCount === 0 && loginStillVisible) {
+      // 找不到提示元素時不能無限等（沒設 actionTimeout 會一路等到 test timeout）
       const notice = await page
         .locator(".alert, .error, .errmsg")
         .first()
-        .innerText()
+        .innerText({ timeout: 3000 })
         .catch(() => "");
       throw new Error(
         `登入失敗，請確認 MINATO_ID / MINATO_PASSWORD（URL: ${page.url()}${
