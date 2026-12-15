@@ -57,7 +57,7 @@ PASSWORD=your_gym_password
 
 Dates to skip are listed in [`excluded-dates.txt`](excluded-dates.txt) at the repo root, one per line in `YYYY/MM/DD` format. Blank lines and lines starting with `#` are ignored. Invalid lines are logged as warnings and skipped; they never fail the run. The `EXCLUDED_DATES` GitHub Actions secret is **no longer used** and can be deleted.
 
-The file is read on every run, so a commit to `main` takes effect on the next scheduled check. The current list is also shown at the bottom of each LINE notification.
+The file is read on every run, so a commit to `main` takes effect on the next scheduled check. The Sumida workflow re-reads it before each of its rounds. Dates before today (Japan time) are ignored by the scanner and removed from the file the next time someone edits the list from LINE. The current list is also shown at the bottom of each LINE notification.
 
 ### Editing from the GitHub mobile app
 

@@ -41,6 +41,16 @@ export const parseExcludedDates = (content: string, source: string): string[] =>
   return [...new Set(dates)];
 };
 
+// 去掉已經過去的日期（以日本時間為準，今天不算過期）。
+// 檔案本身由 worker 在下次 LINE 編輯時清理，這裡確保掃描與通知底部不會用到過期日期。
+export const dropExpiredDates = (dates: string[], now: Date = new Date()): string[] => {
+  const today = new Date(now.getTime() + 9 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+    .replace(/-/g, "/");
+  return dates.filter((date) => date >= today);
+};
+
 // 讀取 excluded-dates.txt；檔案不存在時退回 EXCLUDED_DATES 環境變數（逗號分隔），再不然就是空清單
 const loadExcludedDates = (): string[] => {
   if (fs.existsSync(EXCLUDED_DATES_FILE)) {
@@ -81,7 +91,7 @@ export const config = {
   webhookPort: "3000",
 
   // 要過濾掉的日期，格式為 "YYYY/MM/DD"，來源為 repo 根目錄的 excluded-dates.txt
-  excludedDates: loadExcludedDates(),
+  excludedDates: dropExpiredDates(loadExcludedDates()),
 
   // 要排除的近期天數（從今天算起）
   excludeRecentDays: 8,

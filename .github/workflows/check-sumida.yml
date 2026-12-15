@@ -94,6 +94,14 @@ jobs:
           STATUS=0
           for ((i = 1; i <= ROUNDS; i++)); do
             echo "::group::第 $i/$ROUNDS 輪 $(date -u +%H:%M:%S) UTC"
+            # job 會跑約 48 分鐘，途中可能有人從 LINE 改排除日期，
+            # 所以每輪都從 main 重抓清單；抓不到就沿用手上那份，不中斷掃描。
+            if git fetch -q --depth=1 origin main &&
+              git checkout -q FETCH_HEAD -- excluded-dates.txt; then
+              echo "排除清單已更新到 $(git rev-parse --short FETCH_HEAD)"
+            else
+              echo "::warning::排除清單更新失敗，沿用上一份"
+            fi
             pnpm exec playwright test src/check.sumida.spec.ts || STATUS=1
             echo "::endgroup::"
             if [ "$i" -lt "$ROUNDS" ]; then

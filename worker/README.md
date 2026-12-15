@@ -31,6 +31,8 @@ do not start with it are ignored, so normal chat never triggers the bot.
   just says so. Invalid tokens are listed back.
 - The reply always ends with the current list grouped by month:
   `2026/11: 01 02 05 …`.
+- Dates before today (Japan time) are removed from the file on every edit, and the
+  reply says how many. Listing hides them without writing. Past dates cannot be added.
 - The file's header comments are preserved; dates are deduped and sorted.
 - The commit message looks like
   `chore: excluded dates via LINE (+2026/11/03 -2026/11/05)`.
