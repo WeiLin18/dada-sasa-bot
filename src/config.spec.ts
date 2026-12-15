@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { isNavigationConnectionError } from "../src/config";
+import { dropExpiredDates, isNavigationConnectionError } from "../src/config";
 
 test.describe("isNavigationConnectionError（只認連線錯誤）", () => {
   test("連線層面的失敗視為連不上", () => {
@@ -48,4 +48,12 @@ test.describe("isNavigationConnectionError（只認連線錯誤）", () => {
     // 字串形式的錯誤還是認得出來
     expect(isNavigationConnectionError("net::ERR_CONNECTION_TIMED_OUT")).toBe(true);
   });
+});
+
+test("dropExpiredDates 以日本日期判斷，今天保留", () => {
+  const dates = ["2026/12/15", "2026/12/16", "2027/03/24"];
+  // JST 12/15 23:59
+  expect(dropExpiredDates(dates, new Date("2026-12-15T14:59:00Z"))).toEqual(dates);
+  // JST 12/16 00:00
+  expect(dropExpiredDates(dates, new Date("2026-12-15T15:00:00Z"))).toEqual(dates.slice(1));
 });

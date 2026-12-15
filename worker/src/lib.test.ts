@@ -5,6 +5,7 @@ import {
   commitMessage,
   formatListByMonth,
   formatReply,
+  isExpired,
   normalizeDate,
   parseCommand,
   parseExcludedFile,
@@ -99,7 +100,7 @@ test("parseExcludedFile on empty / no header", () => {
 test("applyCommand add/remove is idempotent and reports", () => {
   const file = parseExcludedFile("# h\n\n2026/11/01\n2026/11/05\n");
   const cmd = parseCommand("波特醬 排除 2026/11/01 2026/11/03\n取消排除 2026/11/05 2026/11/09", NOW)!;
-  const r = applyCommand(file, cmd);
+  const r = applyCommand(file, cmd, NOW);
   assert.deepEqual(r.added, ["2026/11/03"]);
   assert.deepEqual(r.alreadyPresent, ["2026/11/01"]);
   assert.deepEqual(r.removed, ["2026/11/05"]);
@@ -108,7 +109,7 @@ test("applyCommand add/remove is idempotent and reports", () => {
   assert.deepEqual(r.file.dates, ["2026/11/01", "2026/11/03"]);
   assert.equal(commitMessage(r), "chore: excluded dates via LINE (+2026/11/03 -2026/11/05)");
 
-  const noop = applyCommand(r.file, parseCommand("波特醬 排除 2026/11/01", NOW)!);
+  const noop = applyCommand(r.file, parseCommand("波特醬 排除 2026/11/01", NOW)!, NOW);
   assert.equal(noop.changed, false);
 });
 
@@ -122,10 +123,41 @@ test("formatListByMonth groups by month", () => {
 test("formatReply includes confirmation and list", () => {
   const file = parseExcludedFile("2026/11/01\n");
   const cmd = parseCommand("波特醬 排除 11/03 foo", NOW)!;
-  const r = applyCommand(file, cmd);
+  const r = applyCommand(file, cmd, NOW);
   const text = formatReply(cmd, r, r.file.dates);
   assert.match(text, /✅ 已排除：2026\/11\/03/);
   assert.match(text, /看不懂的日期：foo/);
   assert.match(text, /2026\/11: 01 03/);
   assert.ok(text.length <= 5000);
+});
+
+test("isExpired uses the Japan date; today is not expired", () => {
+  assert.equal(isExpired("2026/10/15", NOW), true);
+  assert.equal(isExpired("2026/10/16", NOW), false);
+  assert.equal(isExpired("2026/10/16", NOW_LATE), true); // JST already 10/17
+  assert.equal(isExpired("2027/01/01", NOW), false);
+});
+
+test("applyCommand drops expired dates and refuses to add past ones", () => {
+  const file = parseExcludedFile("# h\n\n2026/10/01\n2026/10/15\n2026/10/16\n2026/11/01\n");
+  const cmd = parseCommand("波特醬 +2026/09/01 11/03", NOW)!;
+  const r = applyCommand(file, cmd, NOW);
+  assert.deepEqual(r.file.dates, ["2026/10/16", "2026/11/01", "2026/11/03"]);
+  assert.deepEqual(r.file.header, ["# h"]);
+  assert.deepEqual(r.expired, ["2026/10/01", "2026/10/15"]);
+  assert.deepEqual(r.rejectedPast, ["2026/09/01"]);
+  assert.equal(
+    commitMessage(r),
+    "chore: excluded dates via LINE (+2026/11/03 2 expired removed)"
+  );
+  const text = formatReply(cmd, r, r.file.dates);
+  assert.match(text, /已清除過期日期 2 天/);
+  assert.match(text, /未加入：2026\/09\/01/);
+});
+
+test("applyCommand: an explicitly removed past date counts as removed, not expired", () => {
+  const file = parseExcludedFile("2026/10/15\n2026/11/01\n");
+  const r = applyCommand(file, parseCommand("波特醬 -2026/10/15", NOW)!, NOW);
+  assert.deepEqual(r.removed, ["2026/10/15"]);
+  assert.deepEqual(r.expired, []);
 });

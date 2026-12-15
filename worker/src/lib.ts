@@ -60,6 +60,12 @@ export const normalizeDate = (token: string, now: Date = new Date()): string | n
   return null;
 };
 
+/** True when a "YYYY/MM/DD" date is before today in Japan. Today is not expired. */
+export const isExpired = (date: string, now: Date = new Date()): boolean => {
+  const t = todayInJapan(now);
+  return date < formatDate(t.year, t.month, t.day);
+};
+
 export type Command = {
   kind: "list" | "update";
   add: string[];
@@ -190,17 +196,28 @@ export type ApplyResult = {
   removed: string[];
   alreadyPresent: string[];
   notPresent: string[];
+  /** Dates the user asked to add that are already in the past; not added. */
+  rejectedPast: string[];
+  /** Past dates dropped from the file as housekeeping. */
+  expired: string[];
   changed: boolean;
 };
 
-export const applyCommand = (file: ExcludedFile, cmd: Command): ApplyResult => {
+/** Apply add/remove, and drop every date that is already in the past (Japan time). */
+export const applyCommand = (
+  file: ExcludedFile,
+  cmd: Command,
+  now: Date = new Date()
+): ApplyResult => {
   const set = new Set(file.dates);
   const added: string[] = [];
   const alreadyPresent: string[] = [];
   const removed: string[] = [];
   const notPresent: string[] = [];
+  const rejectedPast: string[] = [];
   for (const d of cmd.add) {
-    if (set.has(d)) alreadyPresent.push(d);
+    if (isExpired(d, now)) rejectedPast.push(d);
+    else if (set.has(d)) alreadyPresent.push(d);
     else {
       set.add(d);
       added.push(d);
@@ -212,18 +229,23 @@ export const applyCommand = (file: ExcludedFile, cmd: Command): ApplyResult => {
       removed.push(d);
     } else notPresent.push(d);
   }
+  const expired = uniqSorted([...set].filter((d) => isExpired(d, now)));
+  for (const d of expired) set.delete(d);
   return {
     file: { header: file.header, dates: uniqSorted([...set]) },
     added,
     removed,
     alreadyPresent,
     notPresent,
-    changed: added.length > 0 || removed.length > 0,
+    rejectedPast,
+    expired,
+    changed: added.length > 0 || removed.length > 0 || expired.length > 0,
   };
 };
 
 export const commitMessage = (r: ApplyResult): string => {
   const parts = [...r.added.map((d) => `+${d}`), ...r.removed.map((d) => `-${d}`)];
+  if (r.expired.length) parts.push(`${r.expired.length} expired removed`);
   return `chore: excluded dates via LINE (${parts.join(" ")})`;
 };
 
@@ -252,6 +274,8 @@ export const formatReply = (
     if (r.removed.length) lines.push(`↩️ 已取消排除：${r.removed.join("、")}`);
     if (r.alreadyPresent.length) lines.push(`（已在清單中：${r.alreadyPresent.join("、")}）`);
     if (r.notPresent.length) lines.push(`（原本就不在清單中：${r.notPresent.join("、")}）`);
+    if (r.rejectedPast.length) lines.push(`⚠️ 已經過去，未加入：${r.rejectedPast.join("、")}`);
+    if (r.expired.length) lines.push(`🧹 已清除過期日期 ${r.expired.length} 天`);
   }
   if (cmd.invalid.length) lines.push(`⚠️ 看不懂的日期：${cmd.invalid.join("、")}`);
   if (lines.length) lines.push("");

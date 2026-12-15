@@ -2,6 +2,7 @@ import {
   applyCommand,
   commitMessage,
   formatReply,
+  isExpired,
   parseCommand,
   parseExcludedFile,
   DEFAULT_PREFIXES,
@@ -138,7 +139,10 @@ const updateExcludedDates = async (
   for (let attempt = 0; attempt < 2; attempt++) {
     const remote = await readFile(env);
     const file = parseExcludedFile(remote.content);
-    if (cmd.kind === "list") return { result: null, dates: file.dates };
+    // Listing never writes; it only hides past dates. The next edit removes them.
+    if (cmd.kind === "list") {
+      return { result: null, dates: file.dates.filter((d) => !isExpired(d)) };
+    }
 
     const result = applyCommand(file, cmd);
     if (!result.changed) return { result, dates: result.file.dates };
