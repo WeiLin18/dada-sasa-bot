@@ -48,6 +48,21 @@ const WEEKEND_START_MONTH_OFFSET = 0;
 // 掃到某個月完全沒有可申請的格子就提前結束，不用白跑。
 const WEEKEND_MAX_MONTHS = 6;
 
+const TAITO_URL = "https://shisetsu.city.taito.lg.jp/";
+
+// 沒設的話，頁面不對時點按鈕會一路等到 10 分鐘 test timeout
+test.use({ actionTimeout: 30_000 });
+
+// 每次從入口頁開始都走這裡。403 代表站台拒絕這個來源（例如 VPN 或非日本 IP），
+// 立刻停止，不重試也不繞過。其他錯誤照舊讓測試失敗，避免看起來像沒空位。
+async function openTop(): Promise<void> {
+  const response = await page.goto(TAITO_URL);
+  if (response?.status() === 403) {
+    console.warn("台東 - 站台回 403，停止本次掃描（不是沒空位）");
+    test.skip(true, "台東站台回 403，停止掃描");
+  }
+}
+
 // 在測試最開始增加錯誤收集功能
 test("查詢台東設施的晚上時段可用性", async ({ browser }) => {
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
@@ -70,7 +85,7 @@ test("查詢台東設施的晚上時段可用性", async ({ browser }) => {
   );
 
   page = await browser.newPage();
-  await page.goto("https://shisetsu.city.taito.lg.jp/");
+  await openTop();
   await page.waitForLoadState("domcontentloaded");
 
   // // 步驟 1：登入系統
@@ -117,7 +132,7 @@ test("查詢台東設施的晚上時段可用性", async ({ browser }) => {
 
   await test.step("搜尋兩個月後的晚上時段可用性", async () => {
     console.log("正在尋找兩個月後的晚上時段（18:00～21:00）有○的位置...");
-    await page.goto("https://shisetsu.city.taito.lg.jp/");
+    await openTop();
     await page.waitForLoadState("domcontentloaded");
 
     await test.step("導航到設施頁面", async () => {
@@ -431,7 +446,7 @@ async function navigateToWeekendCalendar(
   year: number,
   month: number,
 ): Promise<void> {
-  await page.goto("https://shisetsu.city.taito.lg.jp/");
+  await openTop();
   await page.waitForLoadState("domcontentloaded");
   await page.waitForTimeout(1000);
   await page.getByRole("button", { name: "運動施設" }).click();
