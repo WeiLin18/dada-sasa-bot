@@ -10,7 +10,7 @@ name: Sumida Availability Checker
 # 頻率的做法：
 #   - Claude 雲端排程每小時打一次 workflow_dispatch（最短只能 1 小時）
 #   - 收到 dispatch 後，同一個 job 內每 interval_minutes 掃一次、共 rounds 次
-#   → 兩者合起來就是穩定每 15 分鐘，不靠 GitHub 的 cron。
+#   → 兩者合起來就是穩定每 30 分鐘，不靠 GitHub 的 cron。
 #   GitHub cron 只留每小時一次當備援，而且只掃一輪，不然會排隊疊在循環後面。
 on:
   schedule: # 備援：每小時 :30，跳過 JST 01:00-05:59（UTC 16:00-20:59）
@@ -20,11 +20,11 @@ on:
     inputs:
       rounds:
         description: "同一個 job 內掃幾輪"
-        default: "4"
+        default: "2"
         required: false
       interval_minutes:
         description: "每輪間隔（分鐘）"
-        default: "15"
+        default: "30"
         required: false
 
 concurrency:
@@ -87,14 +87,14 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             ROUNDS=1; INTERVAL=0
           else
-            ROUNDS="${{ github.event.inputs.rounds || '4' }}"
-            INTERVAL="${{ github.event.inputs.interval_minutes || '15' }}"
+            ROUNDS="${{ github.event.inputs.rounds || '2' }}"
+            INTERVAL="${{ github.event.inputs.interval_minutes || '30' }}"
           fi
           START=$(date +%s)
           STATUS=0
           for ((i = 1; i <= ROUNDS; i++)); do
             echo "::group::第 $i/$ROUNDS 輪 $(date -u +%H:%M:%S) UTC"
-            # job 會跑約 48 分鐘，途中可能有人從 LINE 改排除日期，
+            # job 會跑約 33 分鐘，途中可能有人從 LINE 改排除日期，
             # 所以每輪都從 main 重抓清單；抓不到就沿用手上那份，不中斷掃描。
             if git fetch -q --depth=1 origin main &&
               git checkout -q FETCH_HEAD -- excluded-dates.txt; then
