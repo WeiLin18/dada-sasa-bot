@@ -9,9 +9,9 @@ name: Sumida Availability Checker
 
 # 頻率的做法：
 #   - Claude 雲端排程每小時打一次 workflow_dispatch（最短只能 1 小時）
-#   - 收到 dispatch 後，同一個 job 內每 interval_minutes 掃一次、共 rounds 次
-#   → 兩者合起來就是穩定每 30 分鐘，不靠 GitHub 的 cron。
-#   GitHub cron 只留每小時一次當備援，而且只掃一輪，不然會排隊疊在循環後面。
+#   - job 內等到下一個整 interval_minutes 的時刻（預設 :00 和 :30）才掃，共 rounds 次
+#   → 例如 08:08 dispatch，就在 08:30 和 09:00 掃，09:08 的 dispatch 再接下去。
+#   GitHub cron 只留每小時一次當備援，而且只掃一輪，一樣對齊 :00／:30。
 on:
   schedule: # 備援：每小時 :30，跳過 JST 01:00-05:59（UTC 16:00-20:59）
     - cron: "30 21-23 * * *" # 21:30-23:30 UTC (06:30-08:30 JST)
@@ -23,7 +23,7 @@ on:
         default: "2"
         required: false
       interval_minutes:
-        description: "每輪間隔（分鐘）"
+        description: "每輪間隔（分鐘），對齊時鐘；0 = 立刻掃、不等待"
         default: "30"
         required: false
 
@@ -80,21 +80,26 @@ jobs:
           echo "USER_ID=${{ secrets.USER_ID }}" >> .env
 
       # schedule 觸發只掃一輪（它只是備援）；dispatch 依 inputs 循環。
-      # 每輪的開始時間對齊 job 開始 + i × interval，掃描本身花的時間不會讓間隔漂移。
+      # 每輪都先等到時鐘的整數間隔，所以觸發時間早晚、掃描花多久都不影響掃描時刻。
       - name: Run Sumida availability check
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            ROUNDS=1; INTERVAL=0
+            ROUNDS=1; INTERVAL=30
           else
             ROUNDS="${{ github.event.inputs.rounds || '2' }}"
             INTERVAL="${{ github.event.inputs.interval_minutes || '30' }}"
           fi
-          START=$(date +%s)
           STATUS=0
           for ((i = 1; i <= ROUNDS; i++)); do
+            if [ "$INTERVAL" -gt 0 ]; then
+              STEP=$((INTERVAL * 60))
+              WAIT=$((STEP - $(date +%s) % STEP))
+              echo "等 $WAIT 秒到下一個整 $INTERVAL 分"
+              sleep "$WAIT"
+            fi
             echo "::group::第 $i/$ROUNDS 輪 $(date -u +%H:%M:%S) UTC"
-            # job 會跑約 33 分鐘，途中可能有人從 LINE 改排除日期，
+            # job 最長會跑約一小時，途中可能有人從 LINE 改排除日期，
             # 所以每輪都從 main 重抓清單；抓不到就沿用手上那份，不中斷掃描。
             if git fetch -q --depth=1 origin main &&
               git checkout -q FETCH_HEAD -- excluded-dates.txt; then
@@ -104,14 +109,6 @@ jobs:
             fi
             pnpm exec playwright test src/check.sumida.spec.ts || STATUS=1
             echo "::endgroup::"
-            if [ "$i" -lt "$ROUNDS" ]; then
-              NEXT=$((START + i * INTERVAL * 60))
-              WAIT=$((NEXT - $(date +%s)))
-              if [ "$WAIT" -gt 0 ]; then
-                echo "等 $WAIT 秒到下一輪"
-                sleep "$WAIT"
-              fi
-            fi
           done
           exit $STATUS
 
