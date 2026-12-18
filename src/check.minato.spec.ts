@@ -7,6 +7,28 @@ let page: Page;
 
 const MINATO_URL = "https://web101.rsv.ws-scs.jp/web/";
 
+// 本機手動登入模式（MINATO_MANUAL=1，見 package.json 的 minato:manual）。
+// 開一個有畫面的瀏覽器，由人自己輸入帳密、通過 reCAPTCHA；程式不碰登入表單，
+// 登入後在同一個頁面接著掃。不能關掉重開或重新 goto 入口，那樣登入狀態會被清掉。
+const MANUAL = process.env.MINATO_MANUAL === "1";
+const MANUAL_LOGIN_MINUTES = 15;
+// 掃完後依序閒置這麼多分鐘再檢查一次登入狀態，用來量 session 能撐多久。例："5,10,20"
+const PROBE_MINUTES = (process.env.MINATO_PROBE ?? "")
+  .split(",")
+  .map(Number)
+  .filter((minutes) => minutes > 0);
+
+if (MANUAL) {
+  // trace 會把手動輸入的密碼錄進去，這個模式一律關掉
+  test.use({
+    headless: false,
+    trace: "off",
+    video: "off",
+    screenshot: "only-on-failure",
+    actionTimeout: 30_000,
+  });
+}
+
 // どこで：芝浦港南地区(すべて)。一次把地區內所有館撈回來，再用下面的清單過濾，
 // 比一個館一個館搜尋省很多請求。
 const AREA_CODE = "4000_0";
@@ -39,6 +61,9 @@ const ROUNDS = 2;
 const ROUND_DAYS = 31;
 // 日付順 清單一次只給一頁，最多按這麼多次「さらに表示」
 const MAX_MORE_CLICKS = 30;
+
+// 真的沒有空位時網站顯示的文字
+const NO_RESULT_TEXT = "該当する空き施設が見つかりませんでした";
 
 // 兩種搜尋條件。曜日 用系統自己的「祝日」選項，這樣日本國定假日由伺服器判斷，
 // 不用自己維護假日表（例如 2026/11/03 文化の日 是週二，也會被歸到這組）。
@@ -95,6 +120,46 @@ const assertLoggedIn = async (where: string): Promise<void> => {
   }
 };
 
+// 等使用者自己登入。連續兩次判定成功才算，避免把換頁途中的空白頁當成已登入。
+const waitForManualLogin = async (): Promise<void> => {
+  await page.goto(MINATO_URL);
+  await page.locator("#btn-login").click();
+  console.log(`請在瀏覽器視窗登入港區（最多等 ${MANUAL_LOGIN_MINUTES} 分鐘）`);
+
+  const deadline = Date.now() + MANUAL_LOGIN_MINUTES * 60_000;
+  let hits = 0;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(1000);
+    const logoutCount = await page
+      .getByText("ログアウト", { exact: true })
+      .count()
+      .catch(() => 0);
+    hits = logoutCount > 0 ? hits + 1 : 0;
+    if (hits >= 2) {
+      console.log("港區 - 手動登入成功");
+      return;
+    }
+  }
+  throw new Error(`等了 ${MANUAL_LOGIN_MINUTES} 分鐘沒有偵測到登入（URL: ${page.url()}）`);
+};
+
+// 閒置後確認登入狀態，印出 session 至少撐了多久
+const probeSession = async (): Promise<void> => {
+  for (const minutes of PROBE_MINUTES) {
+    console.log(`閒置 ${minutes} 分鐘後檢查登入狀態…`);
+    await page.waitForTimeout(minutes * 60_000);
+    const alive = await goHome()
+      .then(() => assertLoggedIn(`閒置 ${minutes} 分鐘後`))
+      .then(() => true)
+      .catch((error: Error) => {
+        console.log(error.message.split("\n")[0]);
+        return false;
+      });
+    console.log(`session 閒置 ${minutes} 分鐘：${alive ? "仍有效" : "已失效"}`);
+    if (!alive) return;
+  }
+};
+
 // 回首頁一定要用站內連結。直接 page.goto() 打入口網址會讓網站發新的 session，
 // 登入狀態會被丟掉（而且畫面看起來一切正常，只是結果變成公開空況）。
 const goHome = async (): Promise<void> => {
@@ -115,14 +180,22 @@ const isWantedFacility = (mansion: string, facility: string): boolean => {
 test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) => {
   // 2026-12-08 起登入頁掛上 reCAPTCHA，自動登入做不到，整支先停。
   // 網站拿掉驗證後把這行刪掉即可，下面的 reCAPTCHA 偵測會接手把關。
-  test.skip(true, "港區登入頁有 reCAPTCHA，無法自動登入，整支先停用");
+  // 本機可用 MINATO_MANUAL=1 由人登入後再掃。
+  test.skip(!MANUAL, "港區登入頁有 reCAPTCHA，無法自動登入，整支先停用");
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
+
+  if (MANUAL) {
+    const probeTotal = PROBE_MINUTES.reduce((sum, minutes) => sum + minutes, 0);
+    test.setTimeout((MANUAL_LOGIN_MINUTES + 15 + probeTotal) * 60_000);
+  }
 
   page = await browser.newPage();
 
   // 必須登入。未登入時網站給的是公開空況，會包含這個帳號還不能申請的日期
   // （受付期間是綁帳號的），登入後看到的才是實際訂得到的。
   await test.step("登入", async () => {
+    if (MANUAL) return waitForManualLogin();
+
     if (!config.minatoId || !config.minatoPassword) {
       throw new Error(
         "缺少 MINATO_ID / MINATO_PASSWORD，未登入的查詢結果會包含訂不到的時段，中止"
@@ -259,6 +332,8 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
     await sendLineFlexMessage(title, filteredContents, buttonUrl, buttonLabel);
     console.log("LINE notification sent successfully");
   });
+
+  if (MANUAL) await test.step("量測 session 壽命", probeSession);
 });
 
 /**
@@ -335,7 +410,7 @@ async function searchDailyList(
     );
   }
 
-  return await page.evaluate(() =>
+  const rows = await page.evaluate(() =>
     [...document.querySelectorAll("tr[id]")]
       .filter((tr) => /^\d{8}_/.test(tr.id))
       .map((tr) => {
@@ -356,4 +431,15 @@ async function searchDailyList(
       })
       .filter((row) => row.start && row.end)
   );
+
+  // 0 列時要看到網站自己說「沒有」才算數，否則可能是頁面改版或沒載完，不能當成沒空位
+  if (rows.length === 0) {
+    const saysEmpty = await page.getByText(NO_RESULT_TEXT).count();
+    if (saysEmpty === 0) {
+      throw new Error(
+        `[${mode.label} ${startDateValue}] 抓到 0 列，但頁面沒有顯示「${NO_RESULT_TEXT}」，可能是頁面改版（URL: ${page.url()}）`
+      );
+    }
+  }
+  return rows;
 }

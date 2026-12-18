@@ -81,6 +81,20 @@ The project includes a GitHub Actions workflow configuration that runs the check
 
 Since 2026-11-09 the Toshima site (`www2.pf489.com`) refuses TCP connections from GitHub Actions IP ranges. The Toshima spec therefore wraps its first `page.goto()`: on a connection-level failure it logs the reason and marks itself skipped instead of failing the job. The classifier is `isNavigationConnectionError()` in `src/config.ts` and it is deliberately narrow — certificate errors, HTTP errors, parse failures, missing elements and mid-flow timeouts all still fail as before.
 
+### Minato (local, manual login)
+
+Since 2026-12-08 the Minato login page has a reCAPTCHA, so the Minato spec is skipped on GitHub Actions. To check Minato, run it on your own machine:
+
+```bash
+pnpm minato:manual
+```
+
+A browser window opens on the login page. Log in yourself, including the reCAPTCHA; the program never touches the login form. Once "ログアウト" appears, the scan continues in the same window (about 1 minute) and sends a LINE message if it finds slots. Do not close or click the window while it runs. You have 15 minutes to log in.
+
+- Trace and video are off in this mode, because they would record what you type. A failure screenshot may still show the login page; `e2e-result/` is git-ignored.
+- `MINATO_PROBE=5,10,20 pnpm minato:manual` also checks, after the scan, whether the login is still valid after each idle period. On 2026-12-17 it was still valid after 5 minutes; longer periods were not measured.
+- If a search returns no rows and the page does not say "該当する空き施設が見つかりませんでした", the run fails instead of reporting no slots.
+
 ## System Requirements
 
 - Node.js 20+

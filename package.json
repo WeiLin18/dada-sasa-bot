@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "minato:manual": "MINATO_MANUAL=1 playwright test src/check.minato.spec.ts --reporter=list"
   },
   "keywords": [],
   "author": "",
