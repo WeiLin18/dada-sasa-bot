@@ -2,7 +2,7 @@
 # 本機定期掃描：豊島（擋 GitHub 的 IP）和港區（登入頁有 reCAPTCHA）。
 # 每個整點和 :30 各掃一輪，一直跑到按 Ctrl+C。用法：pnpm local:scan
 #
-# - 豊島不用登入，每輪各開一次無頭瀏覽器。
+# - 豊島不用登入，每輪在同一個 Chrome 另開分頁掃，掃完關掉。
 # - 港區要你在跳出來的視窗登入一次；之後同一個視窗每輪接著掃，不要關。
 #   登入失效時會跳 macOS 通知，到視窗重新登入就好。
 set -u
@@ -32,7 +32,7 @@ toshima_loop() {
   done
 }
 
-# 港區用你自己的 Chrome：自動化出來的 Chromium 在 reCAPTCHA 常被要求做圖片驗證。
+# 港區和豊島都用你自己的 Chrome：自動化出來的 Chromium 在 reCAPTCHA 常被要求做圖片驗證。
 # 用獨立的 profile 資料夾開（Chrome 不允許對預設 profile 開偵錯埠），登入狀態留在
 # 這個 profile，程式重開不用重登。設 MINATO_BROWSER=playwright 可改回內建 Chromium。
 CHROME_APP="/Applications/Google Chrome.app"
@@ -50,6 +50,7 @@ if [ "${MINATO_BROWSER:-chrome}" = "chrome" ] && [ -d "$CHROME_APP" ]; then
     done
   fi
   export MINATO_CDP_URL="http://127.0.0.1:$CHROME_PORT"
+  export TOSHIMA_CDP_URL="$MINATO_CDP_URL"
 fi
 
 toshima_loop &

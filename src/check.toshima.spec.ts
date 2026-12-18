@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test } from "@playwright/test";
+import { chromium, test } from "@playwright/test";
 import { sendLineFlexMessage } from "../src/sendLineMessage";
 import {
   getAllExcludedDates,
@@ -9,6 +9,14 @@ import {
 } from "../src/config";
 
 let page: Page;
+
+// 本機用：接上 pnpm local:scan 開的 Chrome（TOSHIMA_CDP_URL=http://127.0.0.1:9222），
+// 另開一個分頁掃，掃完關掉；GitHub Actions 上沒設，照舊用內建瀏覽器。
+const CDP_URL = process.env.TOSHIMA_CDP_URL;
+
+test.afterEach(async () => {
+  if (CDP_URL) await page?.close().catch(() => undefined);
+});
 
 const TOSHIMA_URL = "https://www2.pf489.com/toshima/WebR/Home/WgR_ModeSelect";
 
@@ -99,7 +107,16 @@ test("查詢豊島設施的平日晚上與週末可用性", async ({ browser }) 
 
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
 
-  page = await browser.newPage();
+  if (CDP_URL) {
+    const chrome = await chromium.connectOverCDP(CDP_URL).catch((error: Error) => {
+      throw new Error(
+        `連不上 Chrome（${CDP_URL}）：${error.message.split("\n")[0]}`
+      );
+    });
+    page = await (chrome.contexts()[0] ?? (await chrome.newContext())).newPage();
+  } else {
+    page = await browser.newPage();
+  }
 
   // 2026-11-09 起，豊島的站台（www2.pf489.com）對 GitHub Actions 的來源網段
   // 不再接受 TCP 連線：DNS 解析正常，但 443 連不上。這不是程式壞掉，
@@ -124,6 +141,7 @@ test("查詢豊島設施的平日晚上與週末可用性", async ({ browser }) 
         `  錯誤訊息: ${detail}`,
         "  已知原因：www2.pf489.com 從 2026-11-09 起封鎖 GitHub Actions / Azure 的來源 IP，",
         "  同一個網址從日本家用 IP 與其他資料中心 IP 都連得到，程式層面無法繞過。",
+        "  在本機跑也連不上時，可能是目前的網路（例如非日本 IP 或 VPN）也被擋，同樣無法在程式層面處理。",
       ].join("\n")
     );
     test.skip(true, "豊島站台拒絕來自 CI 的連線（網站封鎖，非程式問題）");
