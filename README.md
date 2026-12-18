@@ -81,6 +81,34 @@ The project includes a GitHub Actions workflow configuration that runs the check
 
 Since 2026-11-09 the Toshima site (`www2.pf489.com`) refuses TCP connections from GitHub Actions IP ranges. The Toshima spec therefore wraps its first `page.goto()`: on a connection-level failure it logs the reason and marks itself skipped instead of failing the job. The classifier is `isNavigationConnectionError()` in `src/config.ts` and it is deliberately narrow — certificate errors, HTTP errors, parse failures, missing elements and mid-flow timeouts all still fail as before.
 
+### Minato (local, manual login)
+
+Since 2026-12-08 the Minato login page has a reCAPTCHA, so the Minato spec is skipped on GitHub Actions. To check Minato, run it on your own machine:
+
+```bash
+pnpm minato:manual
+```
+
+A browser window opens on the login page. Log in yourself, including the reCAPTCHA; the program never touches the login form. Once "ログアウト" appears, the scan continues in the same window (about 1 minute) and sends a LINE message if it finds slots. Do not close or click the window while it runs. You have 15 minutes to log in.
+
+- Trace and video are off in this mode, because they would record what you type. A failure screenshot may still show the login page; `e2e-result/` is git-ignored.
+- `MINATO_PROBE=5,10,20 pnpm minato:manual` also checks, after the scan, whether the login is still valid after each idle period. On 2026-12-17 it was still valid after 5 minutes; longer periods were not measured.
+- If a search returns no rows and the page does not say "該当する空き施設が見つかりませんでした", the run fails instead of reporting no slots.
+
+### Periodic local scan (Toshima + Minato)
+
+Toshima blocks GitHub Actions IPs and Minato needs a manual login, so both run on your own machine, every 30 minutes (at `:00` and `:30`):
+
+```bash
+pnpm local:scan
+```
+
+- Toshima runs headless once per round; no login needed.
+- Minato opens a browser window. Log in once; every round after that reuses the same window, so do not close it. If the login expires, a macOS notification asks you to log in again in that window (up to 15 minutes), then it re-scans right away.
+- Rounds inside JST 01:00-05:59 are skipped. Failures only produce a local notification, never a LINE message.
+- `caffeinate -i` keeps the Mac from idle sleep; closing the lid or a full sleep still stops it. Stop with Ctrl+C.
+- LINE tokens come from `.env`, the same as CI. The login lifetime past 5 idle minutes has not been measured, so expect to log in again now and then.
+
 ## System Requirements
 
 - Node.js 20+
