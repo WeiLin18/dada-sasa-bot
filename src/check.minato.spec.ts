@@ -17,6 +17,11 @@ const MANUAL_LOGIN_MINUTES = 15;
 // 一直掃到程式被關掉。登入失效時跳出 macOS 通知，等你在視窗重新登入。
 const LOOP = MANUAL && process.env.MINATO_LOOP === "1";
 const LOOP_INTERVAL_MINUTES = 30;
+// 港區登入閒置十幾分鐘就會失效（2026-12-18 實測：5 分鐘還有效，18 分鐘已失效）。
+// 長時間模式在兩輪之間每隔這麼多分鐘點一下站內的「ホーム」，並記錄登入是否還在，
+// 用來確認「閒置」是不是失效原因。0 = 不做。
+const KEEPALIVE_MINUTES = Number(process.env.MINATO_KEEPALIVE_MINUTES ?? 5);
+let loggedInAt = Date.now();
 // 掃完後依序閒置這麼多分鐘再檢查一次登入狀態，用來量 session 能撐多久。例："5,10,20"
 const PROBE_MINUTES = (process.env.MINATO_PROBE ?? "")
   .split(",")
@@ -137,6 +142,7 @@ const waitForManualLogin = async (): Promise<void> => {
     (await page.getByText("ログアウト", { exact: true }).count().catch(() => 0)) > 0
   ) {
     console.log("港區 - 沿用已登入的分頁");
+    loggedInAt = Date.now();
     return;
   }
   await page.goto(MINATO_URL);
@@ -154,6 +160,7 @@ const waitForManualLogin = async (): Promise<void> => {
     hits = logoutCount > 0 ? hits + 1 : 0;
     if (hits >= 2) {
       console.log("港區 - 手動登入成功");
+      loggedInAt = Date.now();
       return;
     }
   }
@@ -179,7 +186,33 @@ const sleepToNextSlot = async (): Promise<void> => {
       timeZone: "Asia/Tokyo",
     })}（JST）`
   );
-  await page.waitForTimeout(waitMs);
+  const until = Date.now() + waitMs;
+  const keepaliveMs = KEEPALIVE_MINUTES * 60_000;
+  while (Date.now() < until) {
+    const remaining = until - Date.now();
+    if (keepaliveMs <= 0 || remaining <= keepaliveMs) {
+      await page.waitForTimeout(remaining);
+      return;
+    }
+    await page.waitForTimeout(keepaliveMs);
+    if (!(await keepalive())) return; // 失效了，不用等到下個整點，直接進下一輪走重新登入
+  }
+};
+
+// 點站內的「ホーム」（不能 goto 入口，那會清掉登入），確認登入還在
+const keepalive = async (): Promise<boolean> => {
+  const alive = await goHome()
+    .then(() =>
+      page.getByText("ログアウト", { exact: true }).count().then((count) => count > 0)
+    )
+    .catch(() => false);
+  const minutes = Math.round((Date.now() - loggedInAt) / 60_000);
+  console.log(
+    alive
+      ? `港區 - keepalive 登入仍有效（登入後 ${minutes} 分鐘）`
+      : `港區 - keepalive 發現登入已失效（登入後 ${minutes} 分鐘，上次確認有效在 ${KEEPALIVE_MINUTES} 分鐘內）`
+  );
+  return alive;
 };
 
 // 閒置後確認登入狀態，印出 session 至少撐了多久
