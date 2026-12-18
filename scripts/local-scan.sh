@@ -40,7 +40,7 @@ CHROME_PORT=${MINATO_CDP_PORT:-9222}
 CHROME_PROFILE=${MINATO_CHROME_PROFILE:-$HOME/.dada-sasa-chrome}
 if [ "${MINATO_BROWSER:-chrome}" = "chrome" ] && [ -d "$CHROME_APP" ]; then
   if ! curl -s -m 2 "http://127.0.0.1:$CHROME_PORT/json/version" >/dev/null; then
-    echo "[港區] 開啟 Chrome（獨立 profile：$CHROME_PROFILE）"
+    echo "[港區] 開啟 Chrome（獨立 profile：${CHROME_PROFILE}）"
     open -na "Google Chrome" --args \
       --remote-debugging-port="$CHROME_PORT" --remote-debugging-address=127.0.0.1 \
       --user-data-dir="$CHROME_PROFILE" --no-first-run --no-default-browser-check
