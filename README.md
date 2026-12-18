@@ -104,7 +104,7 @@ pnpm local:scan
 ```
 
 - Toshima runs headless once per round; no login needed.
-- Minato opens a browser window. Log in once; every round after that reuses the same window, so do not close it. If the login expires, a macOS notification asks you to log in again in that window (up to 15 minutes), then it re-scans right away.
+- Minato runs in your own Google Chrome, which `pnpm local:scan` starts with a debug port and a separate profile (`~/.dada-sasa-chrome`; Chrome refuses a debug port on the default profile). A normal Chrome gets far fewer reCAPTCHA image challenges than an automated Chromium. Log in yourself in that Chrome; the program only takes over afterwards. The login lives in that profile, so restarting `pnpm local:scan` does not log you out as long as the Chrome stays open. Set `MINATO_BROWSER=playwright` to use the built-in Chromium instead. Every round after login reuses the same tab, so do not close it. If the login expires, a macOS notification asks you to log in again in that window (up to 15 minutes), then it re-scans right away.
 - Rounds inside JST 01:00-05:59 are skipped. Failures only produce a local notification, never a LINE message.
 - `caffeinate -i` keeps the Mac from idle sleep; closing the lid or a full sleep still stops it. Stop with Ctrl+C.
 - LINE tokens come from `.env`, the same as CI. The login lifetime past 5 idle minutes has not been measured, so expect to log in again now and then.

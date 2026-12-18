@@ -32,6 +32,26 @@ toshima_loop() {
   done
 }
 
+# 港區用你自己的 Chrome：自動化出來的 Chromium 在 reCAPTCHA 常被要求做圖片驗證。
+# 用獨立的 profile 資料夾開（Chrome 不允許對預設 profile 開偵錯埠），登入狀態留在
+# 這個 profile，程式重開不用重登。設 MINATO_BROWSER=playwright 可改回內建 Chromium。
+CHROME_APP="/Applications/Google Chrome.app"
+CHROME_PORT=${MINATO_CDP_PORT:-9222}
+CHROME_PROFILE=${MINATO_CHROME_PROFILE:-$HOME/.dada-sasa-chrome}
+if [ "${MINATO_BROWSER:-chrome}" = "chrome" ] && [ -d "$CHROME_APP" ]; then
+  if ! curl -s -m 2 "http://127.0.0.1:$CHROME_PORT/json/version" >/dev/null; then
+    echo "[港區] 開啟 Chrome（獨立 profile：$CHROME_PROFILE）"
+    open -na "Google Chrome" --args \
+      --remote-debugging-port="$CHROME_PORT" --remote-debugging-address=127.0.0.1 \
+      --user-data-dir="$CHROME_PROFILE" --no-first-run --no-default-browser-check
+    for _ in $(seq 1 30); do
+      curl -s -m 2 "http://127.0.0.1:$CHROME_PORT/json/version" >/dev/null && break
+      sleep 1
+    done
+  fi
+  export MINATO_CDP_URL="http://127.0.0.1:$CHROME_PORT"
+fi
+
 toshima_loop &
 TOSHIMA_PID=$!
 trap 'kill "$TOSHIMA_PID" 2>/dev/null' EXIT INT TERM

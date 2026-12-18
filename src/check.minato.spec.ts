@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { test } from "@playwright/test";
+import { chromium, test } from "@playwright/test";
 import { sendLineFlexMessage } from "../src/sendLineMessage";
 import { config, isNightBlackout, getAllExcludedDates } from "../src/config";
 
@@ -23,10 +23,15 @@ const PROBE_MINUTES = (process.env.MINATO_PROBE ?? "")
   .map(Number)
   .filter((minutes) => minutes > 0);
 
+// 接上你自己開的 Chrome（MINATO_CDP_URL=http://127.0.0.1:9222）。
+// 自動化出來的 Chromium 在 reCAPTCHA 那邊常被要求做圖片驗證；你平常的 Chrome 通常不會。
+// 登入仍由你自己在那個 Chrome 完成，程式只在登入後接手，登入狀態也留在那個 Chrome，
+// 所以程式重開不用重新登入。
+const CDP_URL = MANUAL ? process.env.MINATO_CDP_URL : undefined;
+
 if (MANUAL) {
   // trace 會把手動輸入的密碼錄進去，這個模式一律關掉
   test.use({
-    headless: false,
     trace: "off",
     video: "off",
     screenshot: "only-on-failure",
@@ -127,6 +132,13 @@ const assertLoggedIn = async (where: string): Promise<void> => {
 
 // 等使用者自己登入。連續兩次判定成功才算，避免把換頁途中的空白頁當成已登入。
 const waitForManualLogin = async (): Promise<void> => {
+  // 沿用的分頁已經是登入狀態就直接用，不能再 goto 入口
+  if (
+    (await page.getByText("ログアウト", { exact: true }).count().catch(() => 0)) > 0
+  ) {
+    console.log("港區 - 沿用已登入的分頁");
+    return;
+  }
   await page.goto(MINATO_URL);
   await page.locator("#btn-login").click();
   console.log(`請在瀏覽器視窗登入港區（最多等 ${MANUAL_LOGIN_MINUTES} 分鐘）`);
@@ -218,7 +230,23 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
     );
   }
 
-  page = await browser.newPage();
+  if (CDP_URL) {
+    const chrome = await chromium.connectOverCDP(CDP_URL).catch((error: Error) => {
+      throw new Error(
+        `連不上 Chrome（${CDP_URL}）。請用 pnpm local:scan 啟動，或先照 README 開 Chrome：${error.message.split("\n")[0]}`
+      );
+    });
+    // 用它原本的視窗環境開新分頁，不要另開 context，登入 cookie 才會在
+    const context = chrome.contexts()[0] ?? (await chrome.newContext());
+    // 這個 Chrome 之前已經登入過的話，沿用那個分頁，不要重開入口網址（會清掉登入）
+    page =
+      context.pages().find((p) => p.url().includes("web101.rsv.ws-scs.jp")) ??
+      (await context.newPage());
+  } else if (MANUAL) {
+    page = await (await chromium.launch({ headless: false })).newPage();
+  } else {
+    page = await browser.newPage();
+  }
 
   // 必須登入。未登入時網站給的是公開空況，會包含這個帳號還不能申請的日期
   // （受付期間是綁帳號的），登入後看到的才是實際訂得到的。
