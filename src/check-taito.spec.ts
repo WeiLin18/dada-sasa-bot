@@ -65,6 +65,9 @@ async function openTop(): Promise<void> {
 
 // 在測試最開始增加錯誤收集功能
 test("查詢台東設施的晚上時段可用性", async ({ browser }) => {
+  // 2026-12-17 停用。台東區預約系統頁面請大家不要用自動程式查詢空位，
+  // 要恢復就刪掉這行。
+  test.skip(true, "台東停用：區公所請求不要以自動程式查詢空位");
   test.skip(isNightBlackout(), "日本時間 01:00-05:59 夜間黑名單時段，跳過測試");
 
   // 確保截圖目錄存在
