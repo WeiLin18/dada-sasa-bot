@@ -95,6 +95,20 @@ A browser window opens on the login page. Log in yourself, including the reCAPTC
 - `MINATO_PROBE=5,10,20 pnpm minato:manual` also checks, after the scan, whether the login is still valid after each idle period. On 2026-12-17 it was still valid after 5 minutes; longer periods were not measured.
 - If a search returns no rows and the page does not say "該当する空き施設が見つかりませんでした", the run fails instead of reporting no slots.
 
+### Periodic local scan (Toshima + Minato)
+
+Toshima blocks GitHub Actions IPs and Minato needs a manual login, so both run on your own machine, every 30 minutes (at `:00` and `:30`):
+
+```bash
+pnpm local:scan
+```
+
+- Toshima runs headless once per round; no login needed.
+- Minato opens a browser window. Log in once; every round after that reuses the same window, so do not close it. If the login expires, a macOS notification asks you to log in again in that window (up to 15 minutes), then it re-scans right away.
+- Rounds inside JST 01:00-05:59 are skipped. Failures only produce a local notification, never a LINE message.
+- `caffeinate -i` keeps the Mac from idle sleep; closing the lid or a full sleep still stops it. Stop with Ctrl+C.
+- LINE tokens come from `.env`, the same as CI. The login lifetime past 5 idle minutes has not been measured, so expect to log in again now and then.
+
 ## System Requirements
 
 - Node.js 20+

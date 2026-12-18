@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import type { Page } from "@playwright/test";
 import { test } from "@playwright/test";
 import { sendLineFlexMessage } from "../src/sendLineMessage";
@@ -12,6 +13,10 @@ const MINATO_URL = "https://web101.rsv.ws-scs.jp/web/";
 // 登入後在同一個頁面接著掃。不能關掉重開或重新 goto 入口，那樣登入狀態會被清掉。
 const MANUAL = process.env.MINATO_MANUAL === "1";
 const MANUAL_LOGIN_MINUTES = 15;
+// 長時間模式（MINATO_LOOP=1，見 pnpm local:scan）：登入一次後，每個整點和 :30 掃一輪，
+// 一直掃到程式被關掉。登入失效時跳出 macOS 通知，等你在視窗重新登入。
+const LOOP = MANUAL && process.env.MINATO_LOOP === "1";
+const LOOP_INTERVAL_MINUTES = 30;
 // 掃完後依序閒置這麼多分鐘再檢查一次登入狀態，用來量 session 能撐多久。例："5,10,20"
 const PROBE_MINUTES = (process.env.MINATO_PROBE ?? "")
   .split(",")
@@ -143,6 +148,28 @@ const waitForManualLogin = async (): Promise<void> => {
   throw new Error(`等了 ${MANUAL_LOGIN_MINUTES} 分鐘沒有偵測到登入（URL: ${page.url()}）`);
 };
 
+// 只在本機用。不發到 LINE 群組，免得把「要重新登入」這種私事傳給全群。
+const notifyMac = (message: string): void => {
+  console.log(`[通知] ${message}`);
+  execFile(
+    "osascript",
+    ["-e", `display notification ${JSON.stringify(message)} with title "港區掃描"`],
+    () => undefined
+  );
+};
+
+// 睡到下一個 :00 或 :30（對齊時鐘，掃描花多久都不影響）
+const sleepToNextSlot = async (): Promise<void> => {
+  const step = LOOP_INTERVAL_MINUTES * 60_000;
+  const waitMs = step - (Date.now() % step);
+  console.log(
+    `港區 - 下一輪 ${new Date(Date.now() + waitMs).toLocaleTimeString("ja-JP", {
+      timeZone: "Asia/Tokyo",
+    })}（JST）`
+  );
+  await page.waitForTimeout(waitMs);
+};
+
 // 閒置後確認登入狀態，印出 session 至少撐了多久
 const probeSession = async (): Promise<void> => {
   for (const minutes of PROBE_MINUTES) {
@@ -186,7 +213,9 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
 
   if (MANUAL) {
     const probeTotal = PROBE_MINUTES.reduce((sum, minutes) => sum + minutes, 0);
-    test.setTimeout((MANUAL_LOGIN_MINUTES + 15 + probeTotal) * 60_000);
+    test.setTimeout(
+      LOOP ? 0 : (MANUAL_LOGIN_MINUTES + 15 + probeTotal) * 60_000
+    );
   }
 
   page = await browser.newPage();
@@ -254,84 +283,118 @@ test("查詢港區設施的平日晚上與週末可用性", async ({ browser }) 
     );
   });
 
-  const allRows: CollectedRow[] = [];
-  const seen = new Set<string>();
+  const scanOnce = async (): Promise<void> => {
+    const allRows: CollectedRow[] = [];
+    const seen = new Set<string>();
 
-  for (const mode of SEARCH_MODES) {
-    for (let round = 0; round < ROUNDS; round++) {
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() + round * ROUND_DAYS);
-      // 用本地日期組字串，不要用 toISOString（會先轉 UTC，在日本時間跑會少一天）
-      const startDateValue = [
-        startDate.getFullYear(),
-        String(startDate.getMonth() + 1).padStart(2, "0"),
-        String(startDate.getDate()).padStart(2, "0"),
-      ].join("-"); // YYYY-MM-DD
+    for (const mode of SEARCH_MODES) {
+      for (let round = 0; round < ROUNDS; round++) {
+        const startDate = new Date();
+        startDate.setDate(startDate.getDate() + round * ROUND_DAYS);
+        // 用本地日期組字串，不要用 toISOString（會先轉 UTC，在日本時間跑會少一天）
+        const startDateValue = [
+          startDate.getFullYear(),
+          String(startDate.getMonth() + 1).padStart(2, "0"),
+          String(startDate.getDate()).padStart(2, "0"),
+        ].join("-"); // YYYY-MM-DD
 
-      await test.step(`${mode.label} 第 ${
-        round + 1
-      } 輪（${startDateValue}）`, async () => {
-        const rows = await searchDailyList(mode, startDateValue);
-        console.log(`[${mode.label} R${round + 1}] 取得 ${rows.length} 列`);
+        await test.step(`${mode.label} 第 ${
+          round + 1
+        } 輪（${startDateValue}）`, async () => {
+          const rows = await searchDailyList(mode, startDateValue);
+          console.log(`[${mode.label} R${round + 1}] 取得 ${rows.length} 列`);
 
-        for (const row of rows) {
-          // 兩組搜尋在國定假日會重疊（祝日同時也是某個平日），不同輪次邊界也會重疊
-          const key = `${row.date}|${row.mansion}|${row.facility}|${row.start}|${row.end}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          allRows.push({ ...row, wholeDay: mode.wholeDay });
+          for (const row of rows) {
+            // 兩組搜尋在國定假日會重疊（祝日同時也是某個平日），不同輪次邊界也會重疊
+            const key = `${row.date}|${row.mansion}|${row.facility}|${row.start}|${row.end}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            allRows.push({ ...row, wholeDay: mode.wholeDay });
+          }
+        });
+      }
+    }
+
+    // 套用條件：週末・祝日全天都要，平日只要能打到 20:00 的
+    const contents: string[] = [];
+
+    await test.step("篩選符合條件的時段", async () => {
+      const excludedDates = getAllExcludedDates();
+
+      for (const row of allRows) {
+        if (!isWantedFacility(row.mansion, row.facility)) continue;
+
+        if (excludedDates.includes(row.date)) {
+          console.log(`跳過排除日期: ${row.date}`);
+          continue;
         }
-      });
+
+        if (!row.wholeDay) {
+          // 平日：時段必須涵蓋 20:00
+          const covers20 =
+            toMinutes(row.start) <= WEEKDAY_TARGET_MINUTES &&
+            toMinutes(row.end) > WEEKDAY_TARGET_MINUTES;
+          if (!covers20) continue;
+        }
+
+        const [, month, day] = row.date.split("/");
+        const line = `${row.mansion} ${row.facility} ${month}/${day}(${weekdayOf(
+          row.date
+        )}): ${row.start}～${row.end}`;
+        contents.push(line);
+        console.log(`找到可用時段: ${line}`);
+      }
+    });
+
+    await test.step("發送通知", async () => {
+      console.log(`港區 - 共找到 ${contents.length} 筆符合條件的時段`);
+
+      if (contents.length === 0) {
+        console.log("港區 - 未找到符合條件的時段");
+        return;
+      }
+
+      const title = "🏸 港區平日晚上 & 假日時段釋出🔥";
+      const buttonUrl = MINATO_URL;
+      const buttonLabel = "予約サイトへ";
+
+      const filteredContents = contents.filter((item) => item !== "");
+      await sendLineFlexMessage(title, filteredContents, buttonUrl, buttonLabel);
+      console.log("LINE notification sent successfully");
+    });
+  };
+
+  if (!LOOP) {
+    await scanOnce();
+  } else {
+    // 長時間模式：每輪獨立 try/catch，一輪失敗不會讓整支結束，
+    // 否則你關掉視窗前都不會知道它已經停了。
+    for (let round = 1; ; round++) {
+      if (isNightBlackout()) {
+        console.log("港區 - 夜間黑名單時段，這輪不掃");
+      } else {
+        try {
+          console.log(`港區 - 第 ${round} 輪`);
+          await scanOnce();
+        } catch (error) {
+          const message = (error as Error).message.split("\n")[0];
+          console.log(`港區 - 這輪失敗：${message}`);
+          if (message.includes("session 已遺失")) {
+            notifyMac("港區登入已失效，請在瀏覽器視窗重新登入");
+            try {
+              await waitForManualLogin();
+              continue; // 登入後馬上補掃，不等下一個 :30
+            } catch {
+              notifyMac(`${MANUAL_LOGIN_MINUTES} 分鐘內沒有重新登入，這輪放棄`);
+            }
+          } else {
+            notifyMac(`港區這輪失敗：${message.slice(0, 80)}`);
+          }
+        }
+      }
+      await sleepToNextSlot();
     }
   }
-
-  // 套用條件：週末・祝日全天都要，平日只要能打到 20:00 的
-  const contents: string[] = [];
-
-  await test.step("篩選符合條件的時段", async () => {
-    const excludedDates = getAllExcludedDates();
-
-    for (const row of allRows) {
-      if (!isWantedFacility(row.mansion, row.facility)) continue;
-
-      if (excludedDates.includes(row.date)) {
-        console.log(`跳過排除日期: ${row.date}`);
-        continue;
-      }
-
-      if (!row.wholeDay) {
-        // 平日：時段必須涵蓋 20:00
-        const covers20 =
-          toMinutes(row.start) <= WEEKDAY_TARGET_MINUTES &&
-          toMinutes(row.end) > WEEKDAY_TARGET_MINUTES;
-        if (!covers20) continue;
-      }
-
-      const [, month, day] = row.date.split("/");
-      const line = `${row.mansion} ${row.facility} ${month}/${day}(${weekdayOf(
-        row.date
-      )}): ${row.start}～${row.end}`;
-      contents.push(line);
-      console.log(`找到可用時段: ${line}`);
-    }
-  });
-
-  await test.step("發送通知", async () => {
-    console.log(`港區 - 共找到 ${contents.length} 筆符合條件的時段`);
-
-    if (contents.length === 0) {
-      console.log("港區 - 未找到符合條件的時段");
-      return;
-    }
-
-    const title = "🏸 港區平日晚上 & 假日時段釋出🔥";
-    const buttonUrl = MINATO_URL;
-    const buttonLabel = "予約サイトへ";
-
-    const filteredContents = contents.filter((item) => item !== "");
-    await sendLineFlexMessage(title, filteredContents, buttonUrl, buttonLabel);
-    console.log("LINE notification sent successfully");
-  });
 
   if (MANUAL) await test.step("量測 session 壽命", probeSession);
 });
