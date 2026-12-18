@@ -60,8 +60,10 @@ jobs:
           echo "MINATO_PASSWORD=${{ secrets.MINATO_PASSWORD }}" >> .env
 
       # 墨田拆到 check-sumida.yml 自己跑，這裡排除掉，免得重複掃。
+      # 豊島擋 GitHub 的來源 IP，改在本機跑（pnpm local:scan），這裡也排除。
+      # 港區有 reCAPTCHA，spec 在 CI 上會自己跳過；台東 spec 已停用。
       - name: Run availability check
-        run: pnpm exec playwright test --grep-invert check.sumida
+        run: pnpm exec playwright test --grep-invert "check.sumida|check.toshima"
 
       # 不上傳 artifacts。
       #
